@@ -1,6 +1,7 @@
 name: Inspect Prestige source ZIP
 
 on:
+  workflow_dispatch:
   push:
     paths:
       - ".github/workflows/prestige-inspect.yml"
@@ -20,41 +21,36 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PY'
-          import zipfile, pathlib, json
+          import zipfile, pathlib
           p = pathlib.Path("Prestige-Lunar-1.20.1-SAFE-SOURCE-GUI-FIX-RIGHT-CTRL.zip")
           if not p.is_file():
               raise SystemExit("Expected source ZIP is missing")
           with zipfile.ZipFile(p) as z:
               names = z.namelist()
               print(f"ZIP={p.name} bytes={p.stat().st_size} entries={len(names)}")
-              targets = []
               for n in names:
                   low = n.lower()
                   if low.endswith(("build.gradle","build.gradle.kts","settings.gradle","settings.gradle.kts","gradle.properties","fabric.mod.json",".accesswidener","mixins.json","build-lunar.ps1")):
-                      targets.append(n)
-              for n in targets:
-                  print("\n===== " + n + " =====")
-                  raw = z.read(n)
-                  print(raw[:50000].decode("utf-8", errors="replace"))
-              print("\n===== SOURCE INVENTORY =====")
+                      print("\\n===== " + n + " =====")
+                      print(z.read(n)[:50000].decode("utf-8", errors="replace"))
+              print("\\n===== SOURCE INVENTORY =====")
               for n in names:
                   if n.lower().endswith((".java",".kt",".gradle",".kts",".json",".properties",".accesswidener",".ps1",".bat")):
                       print(f"{z.getinfo(n).file_size:8d} {n}")
           PY
-      - name: Upload inspection report
+      - name: Create inspection report
+        shell: bash
         run: |
           python3 - <<'PY'
           import zipfile, pathlib
           p=pathlib.Path("Prestige-Lunar-1.20.1-SAFE-SOURCE-GUI-FIX-RIGHT-CTRL.zip")
           with zipfile.ZipFile(p) as z:
-              out=[]
-              out.append(f"ZIP={p.name} bytes={p.stat().st_size} entries={len(z.namelist())}")
+              out=[f"ZIP={p.name} bytes={p.stat().st_size} entries={len(z.namelist())}"]
               for n in z.namelist():
                   low=n.lower()
                   if low.endswith(("build.gradle","build.gradle.kts","settings.gradle","settings.gradle.kts","gradle.properties","fabric.mod.json",".accesswidener","mixins.json","build-lunar.ps1")):
-                      out.append("\n===== "+n+" =====")
-                      out.append(z.read(n)[:50000].decode("utf-8",errors="replace"))
-              pathlib.Path("prestige-inspection.txt").write_text("\n".join(out),encoding="utf-8")
+                      out += ["\\n===== "+n+" =====", z.read(n)[:50000].decode("utf-8",errors="replace")]
+              pathlib.Path("prestige-inspection.txt").write_text("\\n".join(out),encoding="utf-8")
           PY
       - uses: actions/upload-artifact@v4
         with:
