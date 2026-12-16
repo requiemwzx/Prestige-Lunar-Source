@@ -1,0 +1,74 @@
+name: Inspect Prestige ZIP
+
+on:
+  push:
+    branches:
+      - ai-inspect-right-ctrl
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Inspect archive without executing project code
+        run: |
+          python - <<'PY'
+          import zipfile, pathlib, re
+          archive = pathlib.Path("Prestige-Lunar-1.20.1-SAFE-SOURCE-GUI-FIX-RIGHT-CTRL.zip")
+          if not archive.exists():
+              raise SystemExit("Expected ZIP not found at repository root")
+          z = zipfile.ZipFile(archive)
+          names = z.namelist()
+          out = []
+          out.append(f"ARCHIVE={archive.name} SIZE={archive.stat().st_size} FILES={len(names)}")
+          out.append("\n=== IMPORTANT FILES ===")
+          important = []
+          for n in names:
+              low = n.lower()
+              if low.endswith(("build.gradle","build.gradle.kts","settings.gradle","settings.gradle.kts","gradle.properties","fabric.mod.json",".accesswidener","mixins.json")) or low.endswith("build-lunar.ps1"):
+                  important.append(n)
+          for n in important:
+              out.append(f"\n--- {n} ---")
+              try:
+                  data = z.read(n)
+                  if len(data) > 50000:
+                      data = data[:50000]
+                  out.append(data.decode("utf-8", errors="replace"))
+              except Exception as e:
+                  out.append(f"<read error: {e}>")
+          out.append("\n=== SOURCE FILE INVENTORY ===")
+          for n in names:
+              if n.lower().endswith((".java",".kt",".groovy",".gradle",".kts",".json",".properties",".accesswidener",".ps1",".bat",".cmd")):
+                  info = z.getinfo(n)
+                  out.append(f"{info.file_size:8d} {n}")
+          out.append("\n=== NETWORK / AUTH / EXECUTION INDICATORS ===")
+          needles = ["45.153.241.167","HttpURLConnection","HttpsURLConnection","Socket(","URL(","openConnection","HWID","ClientLogin","HWIDLogin","CheckAuth","Runtime.getRuntime","ProcessBuilder","getSession","getUsername","password","Authorization"]
+          for n in names:
+              if n.lower().endswith((".java",".kt",".groovy",".gradle",".kts",".ps1",".bat",".cmd")):
+                  try:
+                      s = z.read(n).decode("utf-8", errors="replace")
+                  except Exception:
+                      continue
+                  found = [q for q in needles if q.lower() in s.lower()]
+                  if found:
+                      out.append(f"{n}: {', '.join(found)}")
+                      lines = s.splitlines()
+                      for i,line in enumerate(lines):
+                          if any(q.lower() in line.lower() for q in found):
+                              out.append(f"  L{i+1}: {line[:300]}")
+          pathlib.Path("inspection.txt").write_text("\n".join(out), encoding="utf-8")
+          print("\n".join(out))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prestige-inspection
+          path: inspection.txt
+          if-no-files-found: error
+          retention-days: 2
