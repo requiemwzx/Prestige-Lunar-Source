@@ -17,6 +17,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Confirm workflow started
+        run: echo "GitHub Actions is enabled; starting source inspection."
       - name: Inspect archive metadata and build configuration
         shell: bash
         run: |
