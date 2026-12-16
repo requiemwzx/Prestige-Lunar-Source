@@ -1,4 +1,4 @@
-name: Inspect Prestige source ZIP
+name: Build Prestige for Lunar 1.20.1
 
 on:
   workflow_dispatch:
@@ -13,49 +13,80 @@ permissions:
   contents: read
 
 jobs:
-  inspect:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Confirm workflow started
-        run: echo "GitHub Actions is enabled; starting source inspection."
-      - name: Inspect archive metadata and build configuration
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import zipfile, pathlib
-          p = pathlib.Path("Prestige-Lunar-1.20.1-SAFE-SOURCE-GUI-FIX-RIGHT-CTRL.zip")
-          if not p.is_file():
-              raise SystemExit("Expected source ZIP is missing")
-          with zipfile.ZipFile(p) as z:
-              names = z.namelist()
-              print(f"ZIP={p.name} bytes={p.stat().st_size} entries={len(names)}")
-              for n in names:
-                  low = n.lower()
-                  if low.endswith(("build.gradle","build.gradle.kts","settings.gradle","settings.gradle.kts","gradle.properties","fabric.mod.json",".accesswidener","mixins.json","build-lunar.ps1")):
-                      print("\\n===== " + n + " =====")
-                      print(z.read(n)[:50000].decode("utf-8", errors="replace"))
-              print("\\n===== SOURCE INVENTORY =====")
-              for n in names:
-                  if n.lower().endswith((".java",".kt",".gradle",".kts",".json",".properties",".accesswidener",".ps1",".bat")):
-                      print(f"{z.getinfo(n).file_size:8d} {n}")
-          PY
-      - name: Create inspection report
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import zipfile, pathlib
-          p=pathlib.Path("Prestige-Lunar-1.20.1-SAFE-SOURCE-GUI-FIX-RIGHT-CTRL.zip")
-          with zipfile.ZipFile(p) as z:
-              out=[f"ZIP={p.name} bytes={p.stat().st_size} entries={len(z.namelist())}"]
-              for n in z.namelist():
-                  low=n.lower()
-                  if low.endswith(("build.gradle","build.gradle.kts","settings.gradle","settings.gradle.kts","gradle.properties","fabric.mod.json",".accesswidener","mixins.json","build-lunar.ps1")):
-                      out += ["\\n===== "+n+" =====", z.read(n)[:50000].decode("utf-8",errors="replace")]
-              pathlib.Path("prestige-inspection.txt").write_text("\\n".join(out),encoding="utf-8")
-          PY
-      - uses: actions/upload-artifact@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
         with:
-          name: prestige-inspection
-          path: prestige-inspection.txt
-          retention-days: 3
+          distribution: temurin
+          java-version: "17"
+
+      - name: Extract source archive safely
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import zipfile, pathlib
+          archive = pathlib.Path("Prestige-Lunar-1.20.1-SAFE-SOURCE-GUI-FIX-RIGHT-CTRL.zip")
+          target = pathlib.Path("prestige-project").resolve()
+          with zipfile.ZipFile(archive) as z:
+              for item in z.infolist():
+                  dest = (target / item.filename).resolve()
+                  if dest != target and target not in dest.parents:
+                      raise SystemExit(f"Unsafe archive path: {item.filename}")
+              z.extractall(target)
+          print("Extracted source to", target)
+          PY
+
+      - name: Build remapped Fabric mod
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd prestige-project/Prestige-Lunar-1.20.1
+          test -f gradlew
+          chmod +x gradlew
+          ./gradlew --no-daemon clean build
+          mkdir -p ../../prestige-output
+          python3 - <<'PY'
+          import zipfile, pathlib, shutil
+          root = pathlib.Path("build/libs")
+          jars = sorted(root.glob("*.jar"))
+          if not jars:
+              raise SystemExit("No JARs were generated")
+          for jar in jars:
+              print("\nJAR:", jar.name)
+              with zipfile.ZipFile(jar) as z:
+                  aw = [n for n in z.namelist() if n.endswith(".accesswidener")]
+                  if aw:
+                      for name in aw:
+                          print(name, "HEADER:", z.read(name).decode("utf-8","replace").splitlines()[0])
+                  if "fabric.mod.json" in z.namelist():
+                      print("fabric.mod.json:", z.read("fabric.mod.json").decode("utf-8","replace")[:700])
+          candidates = [p for p in jars if "-dev" not in p.name and "-sources" not in p.name]
+          if not candidates:
+              raise SystemExit("No remapped production JAR candidate")
+          # Prefer the remapJar output, normally the non-dev JAR.
+          chosen = max(candidates, key=lambda p: p.stat().st_mtime)
+          with zipfile.ZipFile(chosen) as z:
+              aw = [n for n in z.namelist() if n.endswith(".accesswidener")]
+              if not aw:
+                  raise SystemExit("Selected JAR has no access widener")
+              headers = [z.read(n).decode("utf-8","replace").splitlines()[0] for n in aw]
+              if not all("intermediary" in h for h in headers):
+                  raise SystemExit("Selected JAR access widener is not intermediary: " + repr(headers))
+              meta = z.read("fabric.mod.json").decode("utf-8","replace")
+              if "${version}" in meta:
+                  raise SystemExit("fabric.mod.json still contains an unexpanded version placeholder")
+          out = pathlib.Path("../../prestige-output/Prestige-Lunar-1.20.1.jar")
+          shutil.copy2(chosen, out)
+          print("Verified production JAR:", out, "from", chosen)
+          PY
+
+      - name: Upload verified JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: Prestige-Lunar-1.20.1
+          path: prestige-output/Prestige-Lunar-1.20.1.jar
+          retention-days: 7
